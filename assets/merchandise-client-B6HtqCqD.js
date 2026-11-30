@@ -1,0 +1,1 @@
+import{i as e}from"./index-5efK-02S.js";import{p as t}from"./account-provider-Bs_ILplf.js";var n=null,r=0;function i(){return n&&Date.now()-r<3e5?n:(r=Date.now(),n=e(`/api/merchandise`).then(async e=>{if(!e.ok)throw Error();return t((await e.json()).data)}).catch(()=>{throw n=null,Error(`The collection could not be loaded. Try again.`)}),n)}export{i as t};
