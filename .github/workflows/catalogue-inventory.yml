@@ -1,0 +1,80 @@
+name: Refresh catalogue source proof
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 * * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalogue-inventory
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Verify the public upstream inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/catalogue-proof"
+          mkdir -p "$base"
+          git init --bare "$base/upstream"
+          git -C "$base/upstream" remote add upstream https://github.com/thatskyapplication/thatskyapplication.git
+          git -C "$base/upstream" config remote.upstream.promisor true
+          git -C "$base/upstream" -c fetch.fsckObjects=true fetch --depth=1 --no-tags --filter=blob:none upstream refs/heads/main
+          git -C "$base/upstream" rev-parse FETCH_HEAD > "$base/upstream-commit"
+          node .github/scripts/export-catalogue-proof.mjs "$base/upstream" "$(cat "$base/upstream-commit")" "$base/export"
+      - name: Publish proof to the inventory branch
+        shell: bash
+        env:
+          CATALOGUE_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/catalogue-proof"
+          read -r upstream_commit < "$base/upstream-commit"
+          dest="$base/published"
+          ref=refs/heads/catalogue-inventory
+          file="_catalogue-source/v1/$upstream_commit.json"
+          git init -b catalogue-inventory "$dest"
+          git -C "$dest" remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          if git -C "$dest" ls-remote --exit-code --heads origin "$ref" >/dev/null; then
+            git -C "$dest" fetch --depth=1 --no-tags origin "$ref"
+            git -C "$dest" checkout -B catalogue-inventory FETCH_HEAD
+          else
+            status=$?
+            if [[ "$status" -ne 2 ]]; then exit "$status"; fi
+          fi
+          install -D "$base/export/$upstream_commit.json" "$dest/$file"
+          git -C "$dest" add -- "$file"
+          if git -C "$dest" diff --cached --quiet; then
+            echo 'The verified proof is already published.'
+            exit 0
+          fi
+          git -C "$dest" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Publish catalogue source proof for $upstream_commit"
+          askpass="$base/askpass"
+          cat > "$askpass" <<'SH'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' x-access-token ;;
+            *Password*) printf '%s\n' "$CATALOGUE_TOKEN" ;;
+            *) exit 1 ;;
+          esac
+          SH
+          chmod 700 "$askpass"
+          GIT_ASKPASS="$askpass" git -C "$dest" -c credential.helper= push origin "HEAD:$ref"
