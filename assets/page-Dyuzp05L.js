@@ -1,1 +1,0 @@
-import{n as e}from"./index-jFi_w8WP.js";import{t}from"./membership-admin-CtDuYVDC.js";var n=e(),r=`force-dynamic`,i={title:`Member management · Sky Light Compass`,robots:{index:!1,follow:!1}};function a(){return(0,n.jsx)(t,{})}export{a as default,r as dynamic,i as metadata};
